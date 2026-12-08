@@ -1,205 +1,189 @@
-# 🤖 AI Knowledge Hub & Document Assistant 🌍
+# 🤖 AI Knowledge Hub — Agentic RAG Edition
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-28a745?style=for-the-badge&logo=streamlit&logoColor=white)](https://ai-knowledge-app-bj7y4qz9qomjzu3owefkxe.streamlit.app/)
+![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue?style=for-the-badge&logo=python&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.35%2B-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)
+![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C?style=for-the-badge)
+![pgvector](https://img.shields.io/badge/Vector%20DB-PostgreSQL%20%2B%20pgvector-336791?style=for-the-badge&logo=postgresql&logoColor=white)
+![Groq](https://img.shields.io/badge/LLM%20Engine-Groq%20LPU-F55036?style=for-the-badge)
+![Gemini Embeddings](https://img.shields.io/badge/Embeddings-Gemini%20001-4285F4?style=for-the-badge&logo=google&logoColor=white)
 
-[![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.35%2B-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![High Speed AI Engine](https://img.shields.io/badge/AI%20Engine-LPU%20Inference-F05023?logo=fastapi&logoColor=white)](https://groq.com/)
-[![SQLite](https://img.shields.io/badge/Database-SQLite3-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+A multi-tenant **Agentic RAG Knowledge Hub & Document Assistant** rebuilt with **LangChain**, **LangGraph**, **PostgreSQL + `pgvector`**, **Gemini Embeddings (`gemini-embedding-001`)**, and **Groq LPU streaming inference**.
 
-🚀 **Live Web App:** [https://ai-knowledge-app-bj7y4qz9qomjzu3owefkxe.streamlit.app/](https://ai-knowledge-app-bj7y4qz9qomjzu3owefkxe.streamlit.app/)
+Instead of stuffing raw documents into the prompt on every turn, uploaded files are chunked, deduplicated, embedded, and persisted in `pgvector` per user workspace—then dynamically routed through a **LangGraph `StateGraph`** alongside live DuckDuckGo web grounding and inline source citations.
 
-An intelligent, multi-tenant AI Platform and Document Assistant powered by **ultra-fast LPU inference**, **multi-document analysis**, **real-time web search grounding**, **custom user workspaces**, and **instant executive PDF report exports**.
+---
+
+## 🏗️ LangGraph RAG Architecture
+
+```mermaid
+flowchart TD
+    UI["Streamlit UI (web_app.py)"] --> Auth["Auth & Workspaces (auth_ui.py / database.py)"]
+    UI --> Upload["Sidebar File Uploader"]
+    Upload --> Chunk["Extract & Split Chunks (document_processor.py)"]
+    Chunk --> Embed["Gemini gemini-embedding-001 (vector_store.py)"]
+    Embed --> PGV[("PostgreSQL + pgvector")]
+
+    UI --> Prompt["User Query / Quick Starter / Summarize Docs"]
+    Prompt --> Route["LangGraph: route_query"]
+    Route -->|Has workspace docs| Retrieve["LangGraph: retrieve_docs (pgvector filter: user_id, workspace_id)"]
+    Route -->|No docs + Web enabled| Web["LangGraph: web_search (DuckDuckGo)"]
+    Route -->|Greeting / Direct| Prepare["LangGraph: prepare_prompt"]
+    Retrieve --> Assess{"assess_context: Empty or Freshness Needed?"}
+    Assess -->|Yes + Web enabled| Web
+    Assess -->|No| Prepare
+    Web --> Prepare
+    PGV --> Retrieve
+    Prepare --> Stream["ChatGroq Streaming + Model Fallback (ai_engine.py)"]
+    Stream --> Save["Save Chat & Sources (SQLite) + Export PDF (pdf_generator.py)"]
+```
 
 ---
 
 ## 🌟 Key Features
 
-### ⚡ 1. Ultra-Fast Streaming Chat & Model Swapping
-- Instant word-by-word token streaming for natural conversation flow.
-- Dynamic dropdown to switch seamlessly between top intelligence models on the fly.
-
-### 📁 2. Multi-File Document Q&A & Summarizer
+### 1. Persistent `pgvector` Knowledge Base
 - Upload **multiple files simultaneously** (`.pdf`, `.txt`, `.md`, `.csv`, `.py`).
-- Automatic text extraction, page counting, and word counting.
-- One-click **"✨ Summarize All Documents"** to synthesize insights across all uploaded files.
+- Automatic per-page PDF extraction (`pypdf`), SHA-256 content deduplication (`file_hash`), and `RecursiveCharacterTextSplitter` chunking (`chunk_size=1000`, `chunk_overlap=150`).
+- Chunks are embedded with **Gemini `gemini-embedding-001`** (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) and persisted in PostgreSQL (`pgvector`), strictly scoped by `(user_id, workspace_id)`.
+- View persisted documents across sessions and delete individual documents from both the SQLite registry and `pgvector`.
 
-### 🌐 3. Real-Time Web Search & Grounding
-- Live internet retrieval for up-to-date facts, current trends, and real-time knowledge.
-- Bridges the gap beyond static model cutoff dates with breaking developments.
+### 2. LangGraph Agentic Routing & Web Grounding
+- **`route_query`**: Routes queries across document retrieval, web-only search, or direct conversation.
+- **`retrieve_docs`**: Fetches top-$k$ workspace chunks (or representative multi-document chunks for **"✨ Summarize All Documents"**).
+- **`assess_context` + `web_search`**: Automatically falls back to live **DuckDuckGo** results (`ddgs`) when workspace retrieval is empty or when prompts ask for current/recent facts.
+- **Inline Citations (`📚 Sources Used`)**: Every assistant response displays an expandable list of retrieved document filenames/page numbers and web URLs.
 
-### ⏳ 4. Past, Present & Future Predictive Intelligence
-- Multi-dimensional temporal reasoning: historical foundations (**Past**), current state-of-the-art reality (**Present**), and forward-looking strategic projections (**Future**).
-- Specialized personas for **Societal Impact & Sustainability**, **Future Forecasting**, and **Tech-for-Good**.
+### 3. Ultra-Fast Groq Streaming & Model Fallback
+- Dynamically lists available Groq chat models (`get_available_models()`) while filtering out non-chat models (`whisper*`, `*guard*`, `*compound*`, `*orpheus*`).
+- Streams tokens into the UI via `st.write_stream()` with automatic fallback (`openai/gpt-oss-20b` -> `qwen/qwen3.8-27b` -> non-streaming invoke).
 
-### 📄 5. Instant Executive PDF Report Generator
-- 1-click **"📥 Download as PDF"** on every response without outputting raw code.
-- Full session export via **"📥 Export PDF"** in the top navigation.
-- Crash-proof, formatted with headers, timestamps, metadata, clean typography, and bullet points via ReportLab.
-
-### 🔐 6. User Authentication & Custom Workspaces
-- User registration and login with secure **SHA-256 password hashing**.
-- Multi-workspace organization (e.g. *Research Hub*, *Coding Projects*, *Social Impact Initiatives*).
-
-### 🔍 7. Searchable Chat History
-- Persistent chat storage powered by SQLite (`app_data.db`).
-- Real-time keyword search bar across all conversation titles and message history.
-- Easy thread management: create new chats (`➕`), switch threads, or delete (`🗑️`).
+### 4. Multi-Tenant Workspaces, Search & PDF Export
+- **SQLite Persistence (`app_data.db`)**: User authentication, isolated workspaces, conversation history, source citations, and keyword search across past messages.
+- **7 Built-in Personas**: Societal Impact, Future Trends, Tech-for-Good, Senior Software Architect, Research & Data Analyst, Executive Document Summarizer, and Custom Persona.
+- **ReportLab PDF Export (`pdf_generator.py`)**: Export individual answers or entire conversations—including **Sources & References**—as formatted Letter-sized PDFs.
 
 ---
 
-## 🏗️ Architecture & Tech Stack
+## 🛠️ Tech Stack
 
-```
-ai-knowledge-hub/
-│
-├── web_app.py              # Main Streamlit web application & chat UI
-├── ai_engine.py            # High-speed AI client, streaming logic & model management
-├── document_processor.py   # Multi-file text extraction (PyPDF & text parsers)
-├── search_service.py       # Live web search grounding (DDGS)
-├── pdf_generator.py        # Executive PDF report generation (ReportLab)
-├── database.py             # SQLite data access layer (Users, Workspaces, Chats)
-├── auth_ui.py              # Sign In and Sign Up authentication components
-├── app.py                  # Standalone CLI terminal assistant
-├── requirements.txt        # Production dependencies for cloud deployment
-├── .gitignore              # Protects environment keys, venv, and local databases
-└── README.md               # Documentation & Setup Guide
-```
-
-| Component | Technology | Purpose |
-| :--- | :--- | :--- |
-| **Frontend UI** | Streamlit | Responsive, interactive web dashboard |
-| **AI Inference** | High-Speed LPU Engine | Real-time streaming conversational intelligence |
-| **Document Parsing** | PyPDF / BytesIO | PDF & text multi-file extraction |
-| **Web Grounding** | DDGS | Real-time live web facts & citations |
-| **Report Generation** | ReportLab | Formatted executive PDF document generation |
-| **Storage & Auth** | SQLite3 / hashlib | User credentials, workspaces, message history |
+| Layer | Technology |
+| :--- | :--- |
+| **Frontend UI** | Streamlit (`>=1.35.0`) |
+| **RAG & Orchestration** | LangChain (`>=0.3.0`), LangGraph (`>=0.2.0`), `langchain-text-splitters` |
+| **Vector Database** | PostgreSQL + `pgvector` (`langchain-postgres`, `psycopg[binary]`, `pgvector`) |
+| **Embeddings** | Google Gemini `gemini-embedding-001` (`google-genai`) |
+| **LLM Inference** | Groq LPU (`langchain-groq`, `groq`) |
+| **Web Grounding** | DuckDuckGo Search (`ddgs`) |
+| **App & Auth Storage** | SQLite3 (`app_data.db`) |
+| **Document & PDF Tools** | `pypdf`, `reportlab` |
+| **Testing** | `pytest` |
 
 ---
 
-## 🚀 Quick Start (Local Setup)
+## 💻 Local Setup & Execution
 
-### 1. Clone the Repository
+### 1. Prerequisites
+- Python **3.10+**
+- Local **PostgreSQL** with the **`pgvector`** extension installed
+- A **Groq API key** (`GROQ_API_KEY`) and a **Google Gemini API key** (`GEMINI_API_KEY`)
+
+### 2. Prepare PostgreSQL + `pgvector`
+Create a database and enable the `vector` extension:
+```sql
+CREATE DATABASE ai_knowledge_hub;
+\c ai_knowledge_hub
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+### 3. Clone & Install Dependencies
 ```bash
 git clone https://github.com/aarthis20040708-collab/ai-knowledge-hub.git
 cd ai-knowledge-hub
-```
 
-### 2. Create and Activate a Virtual Environment
-```bash
-# Windows (PowerShell)
 python -m venv venv
-.\venv\Scripts\activate
+# Windows:
+venv\Scripts\activate
+# macOS / Linux:
+# source venv/bin/activate
 
-# macOS / Linux
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### 3. Install Dependencies
-```bash
 pip install -r requirements.txt
 ```
 
-### 4. Configure Your Secure Environment
-Create a `.env` file in the root directory and add your API key:
+### 4. Configure Environment Variables
+Copy `.env.example` to `.env` and fill in your credentials:
 ```env
-GROQ_API_KEY=your_private_api_key_here
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
+PGVECTOR_CONNECTION_STRING=postgresql+psycopg://postgres:postgres@localhost:5432/ai_knowledge_hub
+
+# Optional tuning
+EMBEDDING_MODEL=gemini-embedding-001
+PGVECTOR_COLLECTION_NAME=ai_knowledge_chunks
+RETRIEVAL_TOP_K=5
 ```
 
-### 5. Run the Application
+### 5. Run the Automated Test Suite
+```bash
+pytest -v
+```
+All unit tests run offline using temporary SQLite databases and mocked vector/LLM/web clients to verify chunking, tenant isolation, deduplication, LangGraph routing, SQLite persistence, and PDF generation.
+
+### 6. Launch the Application
 ```bash
 streamlit run web_app.py
 ```
-Your browser will open automatically at `http://localhost:8501`.
+
+*(Optional standalone terminal chat mode without RAG/UI: `python app.py`)*
 
 ---
 
-## ☁️ Cloud Deployment
+## ☁️ Cloud Deployment (Streamlit Community Cloud)
 
-1. Push or fork this repository to your GitHub account.
-2. Sign in to your cloud hosting platform (e.g., Streamlit Community Cloud).
-3. Connect your repository and select `web_app.py` as the main entry point.
-4. Add your private API key securely inside the platform's **Secrets / Environment Variables** settings:
+1. Provision a hosted PostgreSQL database with `pgvector` enabled (for example, **Neon** or **Supabase**) and run `CREATE EXTENSION IF NOT EXISTS vector;`.
+2. Push your code to GitHub (ensuring `.env` and `*.db` remain ignored by `.gitignore`).
+3. Create or update your app on **Streamlit Community Cloud** with `web_app.py` as the main file.
+4. Add your secrets in **Settings → Secrets** (TOML):
    ```toml
-   GROQ_API_KEY = "your_private_api_key_here"
+   GROQ_API_KEY = "your_groq_api_key_here"
+   GEMINI_API_KEY = "your_gemini_api_key_here"
+   PGVECTOR_CONNECTION_STRING = "postgresql+psycopg://user:password@host:5432/dbname?sslmode=require"
+   EMBEDDING_MODEL = "gemini-embedding-001"
+   PGVECTOR_COLLECTION_NAME = "ai_knowledge_chunks"
+   RETRIEVAL_TOP_K = "5"
    ```
-5. Click **Deploy** to launch your app 24/7! 🚀
+5. Deploy or reboot the app.
+
+> **Note on Cloud Persistence:** Document embeddings persist in PostgreSQL (`pgvector`), while user accounts, workspaces, and chat history currently use local SQLite (`app_data.db`), which resets if an ephemeral cloud container restarts.
 
 ---
 
-## 💻 Standalone Interactive Chatbot (CLI Version)
+## 📁 Project Structure
 
-For quick testing directly from the terminal without launching the web server, you can run this standalone interactive chatbot script (`app.py`):
-
-```python
-import os
-import sys
-from dotenv import load_dotenv
-from groq import Groq
-
-# Ensure UTF-8 output on Windows terminal
-if sys.stdout.encoding != 'utf-8':
-    sys.stdout.reconfigure(encoding='utf-8')
-
-# 1. Load API Key
-load_dotenv()
-client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-
-# 2. Define System Persona & Conversational Memory
-messages = [
-    {
-        "role": "system",
-        "content": "You are a friendly, helpful, and concise AI coding mentor. You answer clearly and help users learn step-by-step."
-    }
-]
-
-print("=" * 60)
-print("🤖 AI Knowledge Hub - Terminal Edition (Type 'quit' or 'exit' to stop)")
-print("=" * 60)
-
-# 3. Interactive Multi-Turn Loop
-while True:
-    user_input = input("\nYou: ").strip()
-
-    if user_input.lower() in ["quit", "exit"]:
-        print("\n👋 Goodbye! Thanks for chatting.")
-        break
-
-    if not user_input:
-        continue
-
-    # Add user message to history
-    messages.append({"role": "user", "content": user_input})
-
-    # Call AI Engine
-    print("\nAI is thinking...")
-    response = client.chat.completions.create(
-        messages=messages,
-        model="openai/gpt-oss-20b",
-    )
-
-    ai_reply = response.choices[0].message.content
-    print(f"\nAI: {ai_reply}")
-
-    # Add response to history for continuous memory
-    messages.append({"role": "assistant", "content": ai_reply})
-```
-
-### To run the CLI Chatbot:
-```powershell
-python app.py
+```text
+ai-knowledge-hub/
+├── web_app.py                 # Main Streamlit application & RAG UI
+├── rag_graph.py               # LangGraph StateGraph (routing, retrieval, web fallback)
+├── vector_store.py            # GeminiEmbeddings + PGVector indexing & tenant search
+├── document_processor.py      # PDF/text extraction, SHA-256 hashing & chunking
+├── ai_engine.py               # ChatGroq client, prompt assembly & fallback streaming
+├── search_service.py          # DuckDuckGo live web search grounding
+├── database.py                # SQLite auth, workspaces, history & document registry
+├── auth_ui.py                 # Streamlit login & signup UI
+├── pdf_generator.py           # ReportLab PDF export with citations
+├── app.py                     # Standalone Groq CLI chatbot
+├── requirements.txt           # Python dependencies
+├── pytest.ini                 # Pytest configuration
+├── .env.example               # Environment template
+├── .gitignore                 # Git ignore rules
+└── tests/
+    ├── test_document_processor.py
+    ├── test_vector_store.py
+    ├── test_rag_graph.py
+    └── test_database_and_pdf.py
 ```
 
 ---
 
-## 🤝 Contributing
+## 📄 License
 
-Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/aarthis20040708-collab/ai-knowledge-hub/issues).
-
----
-
-## 📜 License
-
-This project is licensed under the [MIT License](LICENSE).
+Distributed under the **MIT License**.

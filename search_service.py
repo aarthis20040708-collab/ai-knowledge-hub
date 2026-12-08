@@ -1,57 +1,55 @@
+"""Live DuckDuckGo web search grounding service."""
+
 import re
 from ddgs import DDGS
 
+
 def clean_query_for_search(raw_query: str) -> str:
-    """
-    Strips conversational framing (e.g. 'generate into pdf', 'please write a report')
-    to create an effective search query.
-    """
-    cleaned = raw_query.strip()
-    # Remove phrases related to PDF or output format
-    cleaned = re.sub(r'(?i)(generate\s+(a\s+|into\s+)?pdf|export\s+(to\s+)?pdf|download\s+pdf|make\s+a\s+pdf)', '', cleaned)
-    cleaned = re.sub(r'(?i)(please\s+|can\s+you\s+|write\s+a\s+report\s+on\s+|summarize\s+)', '', cleaned)
-    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
-    return cleaned if cleaned else raw_query.strip()
+    """Strip PDF export requests and conversational filler from a search query."""
+    cleaned = re.sub(
+        r"(?i)\b(generate|export|download|make|create)\s+(a\s+|into\s+|to\s+)?(pdf|report|document)\b",
+        "",
+        raw_query,
+    )
+    cleaned = re.sub(
+        r"(?i)\b(please|can you|could you|write a report on|summarize|tell me about)\b",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,:;?!-")
+    return cleaned or raw_query.strip()
 
 
-def search_live_web(query: str, max_results: int = 3) -> list:
-    """
-    Searches the live web using DDGS and returns clean results.
-    """
+def search_live_web(query: str, max_results: int = 3) -> list[dict]:
+    """Query DuckDuckGo and return normalized web result dictionaries."""
     search_term = clean_query_for_search(query)
     if not search_term:
         return []
-
-    results = []
     try:
-        with DDGS() as ddgs:
-            raw_results = list(ddgs.text(search_term, max_results=max_results))
-            for item in raw_results:
-                results.append({
-                    "title": item.get("title", ""),
-                    "snippet": item.get("body", ""),
-                    "link": item.get("href", "")
-                })
-    except Exception as e:
-        print(f"Web search note: {e}")
+        raw_results = DDGS().text(search_term, max_results=max_results)
+        results = []
+        for item in raw_results or []:
+            results.append(
+                {
+                    "title": item.get("title", "Web Result"),
+                    "snippet": item.get("body", item.get("snippet", "")),
+                    "link": item.get("href", item.get("link", "")),
+                }
+            )
+        return results
+    except Exception:
         return []
 
-    return results
 
-
-def format_search_context(search_results: list) -> str:
-    """
-    Formats web search results into a clean prompt context block for the LLM.
-    """
+def format_search_context(search_results: list[dict]) -> str:
+    """Format web search results into a grounding prompt block."""
     if not search_results:
         return ""
-
-    blocks = ["=== REAL-TIME GROUNDING KNOWLEDGE (CURRENT FACTS) ==="]
-    for idx, item in enumerate(search_results, 1):
-        blocks.append(
-            f"[{idx}] {item['title']}\n"
-            f"Key Information: {item['snippet']}\n"
-            f"Source URL: {item['link']}\n"
+    lines = ["=== REAL-TIME GROUNDING KNOWLEDGE (CURRENT FACTS) ==="]
+    for idx, res in enumerate(search_results, start=1):
+        lines.append(
+            f"[{idx}] {res.get('title', 'Web Result')}\n"
+            f"Key Information: {res.get('snippet', '')}\n"
+            f"Source URL: {res.get('link', '')}"
         )
-    blocks.append("=====================================================")
-    return "\n".join(blocks)
+    return "\n\n".join(lines)
